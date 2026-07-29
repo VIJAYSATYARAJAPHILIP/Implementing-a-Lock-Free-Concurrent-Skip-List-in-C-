@@ -16,7 +16,7 @@ namespace skiplist {
 template <typename K, typename V, typename Compare = std::less<K>>
 class SequentialSkipList {
 public:
-    SequentialSkipList() : level_gen_(), top_level_(0), size_(0) {
+    SequentialSkipList() : top_level_(0), level_gen_(), size_(0) {
         head_ = new Node<K, V>(NodeType::HEAD, kMaxLevel - 1);
         tail_ = new Node<K, V>(NodeType::TAIL, kMaxLevel - 1);
         for (int level = 0; level < kMaxLevel; ++level) {
