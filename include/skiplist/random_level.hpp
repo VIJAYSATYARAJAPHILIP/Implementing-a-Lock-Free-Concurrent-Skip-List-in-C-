@@ -4,15 +4,10 @@
 
 namespace skiplist {
 
-// max number of levels a node can have. level index goes 0..kMaxLevel-1.
-// 16 levels is enough for millions of keys with p = 0.5, way more than
-// this project will actually test with.
+// Level index goes 0..kMaxLevel-1. 16 is plenty for the key counts here.
 inline constexpr int kMaxLevel = 16;
 
-// picks a random height for a new node, coin flip style. starts at
-// level 0, and keeps going up one level while the coin flip says yes,
-// stopping at kMaxLevel - 1 at the latest. higher levels are less
-// likely, which is exactly what a skip list wants.
+// Coin flip height for a new node, so higher levels get fewer nodes.
 class RandomLevelGenerator {
 public:
     explicit RandomLevelGenerator(double p = 0.5, int max_level = kMaxLevel)

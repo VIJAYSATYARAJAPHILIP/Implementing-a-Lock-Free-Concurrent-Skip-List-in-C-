@@ -9,10 +9,9 @@
 
 namespace skiplist {
 
-// plain single thread skip list. no atomics, no locks needed, only one
-// thread ever touches this. this is here to get the skip list logic
-// right (insert, search, delete, level growing) before adding the
-// concurrency part in later phases.
+// Single thread skip list, no atomics or locks. I wrote this first to get
+// the plain skip list logic right before dealing with concurrency. The
+// coarse lock benchmark baseline also reuses it.
 template <typename K, typename V, typename Compare = std::less<K>>
 class SequentialSkipList {
 public:
@@ -38,8 +37,8 @@ public:
     SequentialSkipList(const SequentialSkipList&) = delete;
     SequentialSkipList& operator=(const SequentialSkipList&) = delete;
 
-    // returns true if a new key was inserted, false if an existing key
-    // just got its value updated.
+    // true if the key is new, false if it was already there and only the
+    // value changed.
     bool insert(K key, V value) {
         std::vector<Node<K, V>*> preds(kMaxLevel, head_);
         Node<K, V>* candidate = find_position(key, preds);
@@ -67,7 +66,6 @@ public:
         return true;
     }
 
-    // returns the value if key is found, empty optional if not.
     std::optional<V> search(const K& key) const {
         Node<K, V>* current = head_;
         for (int level = top_level_; level >= 0; --level) {
@@ -83,7 +81,6 @@ public:
         return std::nullopt;
     }
 
-    // returns true if key was found and removed, false if it was not there.
     bool remove(const K& key) {
         std::vector<Node<K, V>*> preds(kMaxLevel, head_);
         Node<K, V>* candidate = find_position(key, preds);
@@ -110,10 +107,9 @@ public:
     size_t size() const { return size_; }
 
 private:
-    // walks the list from the top used level down to level 0. fills preds
-    // with the last node at each level that is still before key. returns
-    // the first node at level 0 that is not before key (could be the
-    // matching node, some bigger node, or tail).
+    // Fills preds with the last node before key at each level. Returns the
+    // first level 0 node that is not before key, which may be the match,
+    // a bigger key, or tail.
     Node<K, V>* find_position(const K& key, std::vector<Node<K, V>*>& preds) const {
         Node<K, V>* current = head_;
         for (int level = top_level_; level >= 0; --level) {
