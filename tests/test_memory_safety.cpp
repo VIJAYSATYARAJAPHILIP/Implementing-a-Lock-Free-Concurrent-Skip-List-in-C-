@@ -32,8 +32,8 @@ static std::atomic<int> tests_failed{0};
 //
 // No leak checker in this build, ASan and valgrind are not available on
 // this machine, so a pure leak would slip through these tests. What they
-// do catch is a node freed while something can still reach it, which is
-// what the bug I actually hit looked like.
+// do catch is a node freed while something can still reach it, which was
+// the real failure mode here.
 
 // One key hammered by every thread, so each insert/remove pair pushes a
 // whole node through pending_unlinks and the retire path.
@@ -143,16 +143,11 @@ void test_many_short_lived_instances() {
     }
 }
 
-// Regression test for a real bug: the bucket try_advance() sweeps as
-// 2-epoch-old garbage used to be the exact same slot a retire() call
-// would land in right after the epoch just advanced, so a node retired
-// this instant could be freed immediately instead of waiting its turn.
-// That only happens on a narrow timing window, so it will not reliably
-// show up by just running the list under load, the way the other tests
-// here do. This checks the actual arithmetic instead: for many epoch
-// values, the bucket about to be freed must never match the bucket a
-// fresh retire() would use, whether the epoch is still at its old value
-// or has just been bumped by one.
+// Regression test for a bucket index bug: the slot try_advance() swept as
+// old garbage used to be the same slot a fresh retire() would land in
+// right after an epoch advance. That was a narrow timing window, so
+// running the list under load would not reliably catch it. This checks
+// the arithmetic directly instead, across a wide range of epoch values.
 void test_reclaimer_bucket_math_never_collides() {
     using Reclaimer = EpochReclaimer<int>;
     for (std::uint64_t g = Reclaimer::kFreeLag; g < Reclaimer::kFreeLag + 500; ++g) {

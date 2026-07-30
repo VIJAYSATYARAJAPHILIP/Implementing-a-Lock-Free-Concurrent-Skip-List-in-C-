@@ -30,10 +30,10 @@ static int tests_failed = 0;
 // nothing crashed. Races here need real contention to show up.
 
 // This shape of test, many threads on a small key range with plenty of
-// multi level nodes, is what caught the worst bug I hit: a node could end
-// up linked from two different predecessors at the same level, then get
-// unlinked and freed twice. Fixed by find_predecessor_at_level in
-// lockfree_skiplist.hpp. Test stays so a repeat gets caught.
+// multi level nodes, is what caught the worst bug in this whole project:
+// a node could end up linked from two different predecessors at the same
+// level, then get unlinked and freed twice. Fixed by find_predecessor_at_level
+// in lockfree_skiplist.hpp. Test stays so a repeat gets caught.
 void test_high_contention_small_key_range_regression() {
     LockFreeSkipList<int, int> list;
     const int num_threads = 8;

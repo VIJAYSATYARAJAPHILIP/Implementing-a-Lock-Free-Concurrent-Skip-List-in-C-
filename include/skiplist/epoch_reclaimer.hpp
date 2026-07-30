@@ -28,16 +28,12 @@ namespace skiplist {
 template <typename T>
 class EpochReclaimer {
 public:
-    // Four buckets, not three. A retired node needs 2 epochs to pass before
-    // it is safe to free, but with only 3 buckets the slot being freed for
-    // an old epoch is the exact same slot a brand new retire() call would
-    // land in right after the epoch just advanced, since 3 buckets means
-    // every epoch 3 apart shares a slot. That let a freshly retired node
-    // get swept up and freed by the same exchange that was only meant to
-    // clear out 2-epoch-old garbage, a real use after free I found by
-    // working through the bucket arithmetic, not from a test failing. Four
-    // buckets with the same 2 epoch lag keeps the slot being freed at least
-    // one apart from anything currently in use.
+    // 4 buckets, not 3. With 3 buckets, the slot being freed for an old
+    // epoch is the same slot a brand new retire() lands in right after the
+    // epoch advances, since every epoch 3 apart shares a slot with 3
+    // buckets. That let a freshly retired node get swept and freed by the
+    // same exchange meant for 2-epoch-old garbage. One extra bucket keeps
+    // the slot being freed at least one apart from anything in use.
     static constexpr std::size_t kNumEpochs = 4;
     static constexpr std::uint64_t kFreeLag = 2;
 
