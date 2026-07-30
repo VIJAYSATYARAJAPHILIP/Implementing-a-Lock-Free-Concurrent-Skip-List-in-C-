@@ -55,7 +55,6 @@ struct FineGrainedNode {
         }
     }
 
-    bool is_head() const { return type == NodeType::HEAD; }
     bool is_tail() const { return type == NodeType::TAIL; }
 
     FineGrainedNode(const FineGrainedNode&) = delete;

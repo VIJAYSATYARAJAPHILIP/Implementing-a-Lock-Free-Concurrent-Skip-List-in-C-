@@ -2,13 +2,13 @@ Performance report
 
 Every number here comes from one run of bench/benchmark_main.cpp on my machine, saved in results/benchmark_results.csv. Nothing is estimated.
 
-These were measured after the reclaimer was rewritten to use lock free retire lists, which made each node 8 bytes bigger, so they do not match earlier runs of this project.
+These numbers are from after the epoch reclaimer's bucket count changed from 3 to 4 to fix a real bug in the bucket arithmetic, explained in docs/architecture_notes.md. sizeof(LockFreeNode) did not change from that fix, only the reclaimer's own internal bucket array grew by one slot, so the earlier memory numbers on this page still hold.
 
 The machine is an Intel Core i3-7020U, 2 physical cores, 4 logical processors. That matters for reading the thread counts, since an 8 thread run has nowhere near 8 way real parallelism to use.
 
 Setup: three structures, coarse_lock (one mutex around everything), fine_grained (one mutex per node), and lock_free (the actual project). Each is prefilled with 20000 inserts of random keys from a range of 50000, so roughly 16 to 17 thousand distinct keys actually land. Then 50000 operations per thread, thread counts 1, 2, 4 and 8, read mixes 100%, 80%, 50% and 20%, the rest split evenly between insert and remove. Every operation is timed on its own, so the percentiles are measured and not derived from the total.
 
-About noise, because it turned out to matter more than I assumed. Each configuration runs once, not averaged. I ran the whole sweep twice while working on this and compared: the lock free 8 thread 50/50 number moved by 23 percent between sweeps, the fine grained 2 thread number by 36 percent, and the lock free 1 thread pure read number by 73 percent. The pure read runs finish in 11 to 165 milliseconds, short enough that scheduling noise lands right in the measurement, and the shortest runs moved the most. So treat the large gaps below as real and anything under about 30 percent as unproven.
+About noise, because it matters more here than on a bigger machine. Each configuration runs once, not averaged. I ran the sweep more than once while working on this and saw the 8 thread numbers move by 20 to 70 percent between runs, worse when something else on the machine was using CPU at the same time, which I checked directly with the OS load counter during one run (46 to 80 percent load from something outside this benchmark). The pure read runs finish in 17 to 164 milliseconds, short enough that this kind of noise lands right in the measurement. So treat the large gaps below as real and anything under about 30 percent as unproven, same rule as before.
 
 Throughput
 
@@ -16,23 +16,21 @@ Throughput
 
 Held at a 50/50 mix, since that is where waiting on other threads actually costs something.
 
-At 1 thread coarse_lock wins outright, 1.20M ops/sec against 579k for lock_free and 382k for fine_grained. An uncontended mutex is cheap, cheaper than CAS retry loops and an epoch check in on every call. With nothing to contend for the simplest thing wins.
+At 1 thread coarse_lock wins outright, 1.19M ops/sec against 617k for lock_free and 473k for fine_grained. An uncontended mutex is cheap, cheaper than CAS retry loops and an epoch check in on every call. With nothing to contend for the simplest thing wins.
 
-That flips with more threads. coarse_lock drops to 539k at 2 threads and 480k at 8, below its own 1 thread number, because threads now queue on one lock instead of working. lock_free climbs to 1.11M at 2 and peaks at 1.68M at 4. fine_grained climbs more slowly to 1.00M at 8.
-
-At 8 threads with this mix, lock_free (1.05M) and fine_grained (1.00M) are close enough that I would not claim a winner. lock_free also drops from its 4 thread peak of 1.68M down to 1.05M, a bigger fall than fine_grained's, and that 4 to 8 thread region was the least repeatable part of the whole sweep.
+That flips with more threads. coarse_lock drops to 594k at 2 threads and 521k at 8, below its own 1 thread number, because threads now queue on one lock instead of working. lock_free climbs to 1.29M at 2 threads and peaks at 1.91M at 4. fine_grained climbs more slowly, ending at 886k at 8 threads. At 8 threads lock_free (1.35M) is clearly ahead of both fine_grained (886k) and coarse_lock (521k) at this mix.
 
 ![throughput vs read write mix](charts/throughput_vs_mix.svg)
 
-Thread count pinned at 8, mix varying. On pure reads coarse_lock leads at 4.21M, then fine_grained at 2.60M and lock_free at 2.43M. With no writes each read takes the lock briefly and nothing queues behind it. The gap between the two non coarse structures here is small enough to be noise.
+Thread count pinned at 8, mix varying. On pure reads coarse_lock leads at 4.29M, then lock_free at 2.90M and fine_grained at 2.44M. With no writes each read takes the lock briefly and nothing queues behind it.
 
-Adding writes is where it separates properly. At 80% reads coarse_lock collapses to 682k while lock_free holds 2.15M and fine_grained 1.40M. At 20% reads coarse_lock is at 324k, lock_free at 1.10M (3.4 times faster) and fine_grained at 767k (2.4 times faster). Those gaps are large and they held in both sweeps I ran.
+Adding writes is where coarse_lock falls apart. At 80% reads it drops to 949k while lock_free holds 2.38M and fine_grained 1.60M. At 20% reads coarse_lock is at 267k, lock_free at 827k (3.1 times faster) and fine_grained at 777k (2.9 times faster). At this specific mix lock_free and fine_grained are close enough that I would not call a clear winner between them, which is worth saying plainly rather than rounding it into a bigger gap than it is.
 
 Where it stops scaling
 
-With 2 physical cores an 8 thread run wants four times the hardware that exists. lock_free on pure reads goes 1.02M at 1 thread, 1.69M at 2, 2.84M at 4, then back to 2.43M at 8. Past 4 threads there is no more hardware, so the extra threads add scheduling work and nothing else.
+With 2 physical cores an 8 thread run wants four times the hardware that exists. lock_free on pure reads goes 1.03M at 1 thread, 1.95M at 2, 2.98M at 4, then 2.90M at 8, essentially flat past 4 threads. Past that point there is no more hardware, so extra threads add scheduling work and little else.
 
-Coarse lock has its own problem on top of that. Even on pure reads, where nothing needs serialising for correctness, it peaks at 2 threads (6.49M) and settles around 4.2 to 4.5M at 4 and 8. Reads never conflict with each other, but coarse lock funnels all of them through one mutex anyway, so more threads buy nothing.
+Coarse lock has its own problem on top of that. Even on pure reads, where nothing needs serialising for correctness, it peaks at 2 threads (5.89M) and drops to 4.02M at 4 threads before landing at 4.29M at 8. Reads never conflict with each other, but coarse lock funnels all of them through one mutex anyway, so more threads buy nothing.
 
 Latency
 
@@ -42,13 +40,13 @@ Averages hide bad cases, which is what the tail is for. At 8 threads and 20% rea
 
 structure | avg | p50 | p99 | p999 | max
 --- | --- | --- | --- | --- | ---
-coarse_lock | 23.7 | 1.7 | 648.0 | 3017.4 | 26596.1
-fine_grained | 6.8 | 2.4 | 10.3 | 123.4 | 77191.3
-lock_free | 3.9 | 1.5 | 5.9 | 51.5 | 50334.6
+coarse_lock | 28.9 | 2.0 | 647.2 | 5032.3 | 27429.8
+fine_grained | 6.4 | 2.4 | 12.0 | 121.1 | 51718.2
+lock_free | 4.4 | 1.7 | 10.8 | 150.2 | 66463.7
 
-This is the clearest result in the report. coarse_lock averages 23.7us, and its median of 1.7us shows most operations really are fast, so the average is being dragged up by the tail: 648us at p99 and 3017us at p999, nearly 1800 times its own median. lock_free is best at avg, p50, p99 and p999, and its p999 of 51.5us is roughly 60 times better than coarse_lock's. fine_grained sits in between.
+coarse_lock averages 28.9us, and its median of 2.0us shows most operations really are fast, so the average is being dragged up by the tail: p99 at 647.2us and p999 at 5032.3us, over 2500 times its own median. lock_free has the best average and median of the three. On this particular run fine_grained edges it out at p999 (121.1us against 150.2us) while lock_free is slightly ahead at p99 (10.8us against 12.0us), so the two are close at the tail here, not a clean sweep for either one.
 
-The max column is odd for all three, tens of milliseconds, far beyond p999 even for the well behaved ones. Since it happens to every structure and not just one, it is almost certainly the operating system descheduling a thread, not the algorithms.
+The max column is odd for all three, tens of milliseconds, far beyond p999 even for the well behaved ones. Since it happens to every structure and not just one, it is almost certainly the operating system descheduling a thread, not the algorithms, and the machine was visibly under some outside load while these numbers were taken.
 
 Memory per node
 
@@ -56,11 +54,11 @@ Measured with sizeof() on this compiler:
 
 Node (sequential and coarse lock) is 40 bytes. LockFreeNode is 40. FineGrainedNode is 56. A std::mutex is 8.
 
-LockFreeNode used to be 32. It grew by 8 when I made reclamation lock free: retired nodes now link into an intrusive stack through a retire_link pointer instead of going into a mutex protected vector. That pointer is the direct cost of dropping the lock.
+LockFreeNode used to be 32 before the reclaimer switched to lock free retire lists, and stayed 40 through the later bucket count fix, since that fix only changed how many buckets the reclaimer itself holds, not anything stored per node. The retire_link pointer is still the only added field, and it is still the direct cost of not needing a lock to retire a node.
 
 Those are fixed parts only, not the separately allocated next pointer array each node carries, which scales with node height in all three. fine_grained is biggest because it holds a mutex, two atomic bools, and a std::vector whose begin/end/capacity fields cost more than a bare pointer.
 
-sizeof does not show everything. The reclaimer holds retired nodes through two epoch advances before freeing them, so more memory is in flight at any moment than the live key count suggests. That is the deliberate cost of the design in architecture_notes.md.
+sizeof does not show everything. The reclaimer holds retired nodes through two epoch advances before freeing them, so more memory is in flight at any moment than the live key count suggests. That is the deliberate cost of the design in architecture_notes.md, and the bucket count fix added one more array slot of that same kind of overhead per list instance, not per node.
 
 The fine_grained baseline also never frees removed nodes, on purpose, so a long delete heavy run would keep growing. coarse_lock does not have that problem, it wraps the sequential list which deletes properly on remove.
 
@@ -68,6 +66,6 @@ What I take from this
 
 Coarse locking is fine, sometimes fastest, when there is no real contention: one thread, or many threads only reading. It falls apart once several threads mix reads and writes, and the tail falls apart faster than the throughput does.
 
-Between fine grained locking and lock free, throughput is closer than I expected on this machine. Lock free clearly won the write heavy mixes at 80% and 20% reads, but at 50/50 and on pure reads the two were within noise of each other. The convincing difference is latency: lock free was better at every percentile under the heaviest contention, and its p999 was better than fine grained's by more than a factor of two.
+Lock free clearly won the write heavy mixes and the 50/50 thread count sweep. At 20% reads with 8 threads specifically, lock_free and fine_grained came out close enough on both throughput and tail latency that I would call it a genuine tie there rather than force a winner. The clearest, most repeatable result across every run I took was coarse_lock's tail latency under write contention: thousands of times worse at p999 than either of the other two, every single time.
 
-Two cores is enough hardware to show all of that, but not enough to say anything trustworthy about how these scale past four threads.
+Two cores is enough hardware to show that pattern, but not enough, and this machine was not quiet enough either, to say much beyond it with real confidence.

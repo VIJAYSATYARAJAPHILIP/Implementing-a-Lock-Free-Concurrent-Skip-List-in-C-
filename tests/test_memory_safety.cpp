@@ -4,8 +4,10 @@
 #include <thread>
 #include <vector>
 
+#include "skiplist/epoch_reclaimer.hpp"
 #include "skiplist/lockfree_skiplist.hpp"
 
+using skiplist::EpochReclaimer;
 using skiplist::LockFreeSkipList;
 
 // Atomic because test_wide_key_churn_with_concurrent_readers calls CHECK
@@ -141,7 +143,28 @@ void test_many_short_lived_instances() {
     }
 }
 
+// Regression test for a real bug: the bucket try_advance() sweeps as
+// 2-epoch-old garbage used to be the exact same slot a retire() call
+// would land in right after the epoch just advanced, so a node retired
+// this instant could be freed immediately instead of waiting its turn.
+// That only happens on a narrow timing window, so it will not reliably
+// show up by just running the list under load, the way the other tests
+// here do. This checks the actual arithmetic instead: for many epoch
+// values, the bucket about to be freed must never match the bucket a
+// fresh retire() would use, whether the epoch is still at its old value
+// or has just been bumped by one.
+void test_reclaimer_bucket_math_never_collides() {
+    using Reclaimer = EpochReclaimer<int>;
+    for (std::uint64_t g = Reclaimer::kFreeLag; g < Reclaimer::kFreeLag + 500; ++g) {
+        std::uint64_t safe_bucket = (g - Reclaimer::kFreeLag) % Reclaimer::kNumEpochs;
+        CHECK(safe_bucket != g % Reclaimer::kNumEpochs);
+        CHECK(safe_bucket != (g + 1) % Reclaimer::kNumEpochs);
+    }
+}
+
 int main() {
+    TRACE("test_reclaimer_bucket_math_never_collides");
+    test_reclaimer_bucket_math_never_collides();
     TRACE("test_repeated_single_key_churn");
     test_repeated_single_key_churn();
     TRACE("test_wide_key_churn_with_concurrent_readers");

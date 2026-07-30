@@ -28,6 +28,19 @@ namespace skiplist {
 template <typename T>
 class EpochReclaimer {
 public:
+    // Four buckets, not three. A retired node needs 2 epochs to pass before
+    // it is safe to free, but with only 3 buckets the slot being freed for
+    // an old epoch is the exact same slot a brand new retire() call would
+    // land in right after the epoch just advanced, since 3 buckets means
+    // every epoch 3 apart shares a slot. That let a freshly retired node
+    // get swept up and freed by the same exchange that was only meant to
+    // clear out 2-epoch-old garbage, a real use after free I found by
+    // working through the bucket arithmetic, not from a test failing. Four
+    // buckets with the same 2 epoch lag keeps the slot being freed at least
+    // one apart from anything currently in use.
+    static constexpr std::size_t kNumEpochs = 4;
+    static constexpr std::uint64_t kFreeLag = 2;
+
     EpochReclaimer() : id_(next_id().fetch_add(1, std::memory_order_relaxed)) {
         for (auto& bucket : buckets_) {
             bucket.store(nullptr, std::memory_order_relaxed);
@@ -79,7 +92,6 @@ public:
     }
 
 private:
-    static constexpr std::size_t kNumEpochs = 3;
     static constexpr std::uint64_t kInactive = ~static_cast<std::uint64_t>(0);
 
     struct ThreadState {
@@ -147,10 +159,10 @@ private:
         if (!global_epoch_.compare_exchange_strong(g, g + 1, std::memory_order_acq_rel)) {
             return; // another thread already advanced it, nothing more to do
         }
-        if (g < kNumEpochs - 1) {
+        if (g < kFreeLag) {
             return; // not enough epochs have passed yet for anything to be safe
         }
-        std::size_t safe_bucket = static_cast<std::size_t>((g - (kNumEpochs - 1)) % kNumEpochs);
+        std::size_t safe_bucket = static_cast<std::size_t>((g - kFreeLag) % kNumEpochs);
         // Taking the whole list in one exchange means two threads can never
         // both get the same node to free.
         free_list(buckets_[safe_bucket].exchange(nullptr, std::memory_order_acq_rel));

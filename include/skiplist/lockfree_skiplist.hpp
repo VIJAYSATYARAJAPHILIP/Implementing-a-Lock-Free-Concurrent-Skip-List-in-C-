@@ -70,7 +70,6 @@ struct LockFreeNode {
         delete[] next;
     }
 
-    bool is_head() const { return type == NodeType::HEAD; }
     bool is_tail() const { return type == NodeType::TAIL; }
 
     LockFreeNode(const LockFreeNode&) = delete;

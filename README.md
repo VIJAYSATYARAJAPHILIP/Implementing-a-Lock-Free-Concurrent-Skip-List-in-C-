@@ -20,7 +20,7 @@ bench/ is benchmark only code.
   timer.hpp, per operation timings, average and percentiles.
   benchmark_main.cpp, runs the sweep and writes the CSV.
 
-tests/ has four programs. test_sequential.cpp and test_lockfree_basic.cpp cover single thread behaviour plus light concurrency. test_concurrent_stress.cpp is the heavy one, up to 32 threads and over a million operations in a single test, and it also holds the regression tests for the two real bugs this project had. test_memory_safety.cpp hammers the reclaimer on its own.
+tests/ has four programs. test_sequential.cpp and test_lockfree_basic.cpp cover single thread behaviour plus light concurrency. test_concurrent_stress.cpp is the heavy one, up to 32 threads and over a million operations in a single test, and it also holds regression tests for two real bugs this project had. test_memory_safety.cpp hammers the reclaimer on its own and holds the regression test for a third.
 
 results/ holds the benchmark CSV. It is gitignored since it is generated, but the numbers quoted in the performance report come straight out of it.
 
@@ -47,4 +47,4 @@ Run it from the repo root, not from inside build/, because the output path it wr
 
 It runs 3 structures across 4 thread counts and 4 read/write mixes, so 48 runs, and takes a while. Throughput and latency percentiles go to results/benchmark_results.csv.
 
-docs/architecture_notes.md explains how the algorithm works and why the memory reclamation ended up the way it did. docs/performance_report.md has the measured numbers and the charts.
+docs/architecture_notes.md explains how the algorithm works and why the memory reclamation ended up the way it did. docs/performance_report.md has the measured numbers and the charts. docs/checklist.md maps every assignment requirement to the file or function that satisfies it.

@@ -32,7 +32,6 @@ struct Node {
           top_level(max_level),
           next(static_cast<size_t>(max_level) + 1, nullptr) {}
 
-    bool is_head() const { return type == NodeType::HEAD; }
     bool is_tail() const { return type == NodeType::TAIL; }
 };
 

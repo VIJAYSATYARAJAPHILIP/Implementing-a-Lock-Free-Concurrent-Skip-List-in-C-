@@ -57,6 +57,16 @@ The other real bug was in insert(). It built the new node inside the retry loop 
 
 Nothing caught this for a long time because every concurrent test used int values, and a moved-from int still holds its old value. The one test using strings was single threaded, so its CAS never failed. Now insert() builds the node once and reuses it across retries, since a failed CAS never published it, so value is moved exactly once. test_string_values_survive_insert_retries in test_concurrent_stress.cpp uses a value type that records whether it was moved out of, with readers sampling while writers run, because a bad value gets overwritten quickly and would not survive to a check at the end.
 
+The bucket collision bug
+
+The lock free retire lists use 4 buckets, indexed by epoch number modulo 4, not 3. There is a real reason for that specific number.
+
+A retired node needs 2 epochs to pass before it is safe to free. With 3 buckets, freeing "2 epochs old" garbage means freeing bucket (g-2) mod 3 right as the epoch moves from g to g+1. But (g-2) mod 3 and (g+1) mod 3 are always the same slot, since they are exactly 3 apart and there are only 3 buckets. That means the bucket being swept for old garbage is the exact same bucket a brand new retire() call would push into right after the epoch advance becomes visible. If that push happens in the small window before the sweep runs, the sweep grabs the fresh node along with the old garbage and frees it immediately, no epochs of safety at all. Any thread still mid traversal with a pointer to that fresh node would then be reading freed memory.
+
+I found this by working through the modulo arithmetic on the bucket index, not from a test failing. The window is only a few instructions wide, so it would not show up reliably under the stress tests here, which is exactly why it is worth writing down: absence of a test failure does not mean the arithmetic is right. Four buckets with the same 2 epoch lag puts one empty slot of distance between the bucket being freed and anything currently in use, and there is a small deterministic test in test_memory_safety.cpp, test_reclaimer_bucket_math_never_collides, that checks this directly for a wide range of epoch values instead of relying on timing to catch it.
+
+sizeof(LockFreeNode) did not change from this fix. The extra bucket is one more array slot inside EpochReclaimer itself, a cost per list instance, not per node.
+
 Why values never change after a node is published
 
 Once a node is linked and visible, its key and value are fixed. Re-inserting a key marks the old node deleted and links a new one instead of editing in place.
