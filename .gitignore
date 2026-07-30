@@ -1,6 +1,16 @@
 build/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+Testing/
 *.exe
 *.obj
 *.o
+*.pdb
+*.ilk
+*.log
 results/*.csv
 .claude/
+.vscode/
+.vs/
