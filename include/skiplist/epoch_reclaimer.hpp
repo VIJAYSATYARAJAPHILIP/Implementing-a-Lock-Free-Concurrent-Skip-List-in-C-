@@ -123,7 +123,7 @@ private:
     // One ThreadState per (thread, reclaimer) pair. Keyed by id_ and not by
     // the "this" address, because a destroyed reclaimer's address can be
     // reused by a later unrelated one and the cache would hand back its
-    // stale record. I hit exactly that bug, hence the id.
+    // stale record. I hit exactly that bug, which is why the id exists.
     ThreadState* my_state() {
         thread_local std::vector<std::pair<std::uint64_t, ThreadState*>> owned;
         for (auto& entry : owned) {
