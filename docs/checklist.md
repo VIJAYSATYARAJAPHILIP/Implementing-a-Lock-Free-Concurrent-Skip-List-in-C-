@@ -9,7 +9,7 @@ Node with atomic pointers and a mark bit for logical delete
   LockFreeNode in lockfree_skiplist.hpp. Next pointers are std::atomic<uintptr_t> with the delete flag in bit 0, packed and unpacked by pack(), unpack_ptr() and unpack_mark(). remove() marks top down, and the physical unlinking happens later inside find().
 
 Safe memory reclamation, no use after free and no ABA
-  include/skiplist/epoch_reclaimer.hpp. Epoch based, not hazard pointers, with architecture_notes.md covering why I switched. Guard, retire() and try_advance() do the work. insert(), search() and remove() each open with a Guard; approx_size() does not, since it only reads a counter and follows no pointers. The bucket count is 4 rather than 3, because 3 let a freshly retired node collide with the exact slot being swept for old garbage. That bug is written up in architecture_notes.md and checked by test_reclaimer_bucket_math_never_collides.
+  include/skiplist/epoch_reclaimer.hpp, an epoch based scheme. architecture_notes.md covers why I moved off hazard pointers. Guard, retire() and try_advance() do the work. insert(), search() and remove() each open with a Guard. approx_size() has none, since it reads a counter and follows no pointers. The bucket count is 4 because 3 let a freshly retired node collide with the slot being swept for old garbage, a bug written up in architecture_notes.md and checked by test_reclaimer_bucket_math_never_collides.
 
 Lock free insert, search and delete
   LockFreeSkipList::insert(), ::search(), ::remove(). None of them takes a lock, and neither does the reclaimer they call into, since the retire lists are intrusive lock free stacks. Every state change goes through compare_exchange. new and delete are the exception, because the global allocator locks internally.
@@ -27,6 +27,12 @@ State of the repo
 
 A clean rebuild from an empty build/ finishes with no warnings. ctest runs 4 test programs and all 4 pass. benchmark_main writes 48 rows of results when run from the repo root.
 
-Three regression tests are kept deliberately, one for each real bug this project had. test_high_contention_small_key_range_regression covers a node getting linked from two predecessors at once. test_string_values_survive_insert_retries covers insert() moving its value twice on a retry, which corrupted non trivial value types like std::string. test_reclaimer_bucket_math_never_collides checks the reclaimer's bucket index arithmetic directly, since that bug had a window too narrow to catch reliably by running the list under load.
+Three regression tests cover the three real bugs this project had. test_high_contention_small_key_range_regression covers a node getting linked from two predecessors at once. test_string_values_survive_insert_retries covers insert() moving its value twice on a retry, which corrupted non trivial value types like std::string. test_reclaimer_bucket_math_never_collides checks the reclaimer's bucket index arithmetic directly, since that bug had a window too narrow to catch by running the list under load.
 
-Known gaps, written down here so nobody has to find them the hard way. No leak checker runs against this code, since ASan and valgrind were not available on the machine I built it on, so the memory tests show no early free rather than no leak. Each benchmark configuration ran once, not averaged. The fine_grained baseline leaks removed nodes on purpose and has a data race in its unlocked search. coarse_lock does not leak.
+Known gaps
+
+No leak checker runs against this code. ASan and valgrind were not available on the machine I built it on, so the memory tests demonstrate no early free, and say nothing about leaks.
+
+Each benchmark configuration ran once, without averaging.
+
+The fine_grained baseline leaks removed nodes and has a data race in its unlocked search. Both are deliberate, since it exists only as a comparison point. coarse_lock does not leak.
