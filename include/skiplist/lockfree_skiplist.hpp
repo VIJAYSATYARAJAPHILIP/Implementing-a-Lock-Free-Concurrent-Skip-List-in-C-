@@ -24,10 +24,10 @@ namespace skiplist {
 //
 // pending_unlinks starts at the number of levels this node lives on and
 // drops by one each time find() or find_predecessor_at_level() splices it
-// out of one level. Different
-// threads can unlink different levels, so whoever takes it to zero is the
-// one that retires the node. Without the counter the first thread to
-// clean up one level would free a node still linked at another.
+// out of one level. Two threads can unlink different levels of the same
+// node, so whoever takes the counter to zero is the one that retires it.
+// Without the counter the first thread to clean up one level would free a
+// node still linked at another.
 template <typename K, typename V>
 struct LockFreeNode {
     NodeType type;

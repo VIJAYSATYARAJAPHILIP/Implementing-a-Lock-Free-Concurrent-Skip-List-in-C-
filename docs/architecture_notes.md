@@ -11,7 +11,7 @@ A skip list is a sorted linked list with express lanes stacked on top. Every nod
     L1  head ---------> 20 -------> 35 ---> 50 --> 70 ----> tail
     L0  head --> 10 --> 20 -> 25 -> 35 ---> 50 --> 60 -> 70 -> tail
 
-Looking for 35 goes head, down to L1, right to 20, right to 35. Head and tail are real sentinel nodes rather than nullptr. That way no traversal has to special case the ends, and K never needs a "smallest possible" or "biggest possible" value invented for it.
+Looking for 35 goes head, down to L1, right to 20, right to 35. Head and tail are real sentinel nodes, not nullptr. That way no traversal has to special case the ends, and K never needs a "smallest possible" or "biggest possible" value invented for it.
 
 Node layout and the mark bit
 
@@ -31,7 +31,7 @@ remove flips the delete bit from the node's top level down to level 1, then does
 
 Complexity, and what the implementation adds to it
 
-Search, insert and remove are all expected O(log n). The reason is the coin flip in random_level.hpp: with p = 0.5, about half the nodes reach level 1, a quarter reach level 2, and so on, so each level up roughly halves the number of candidates a descent has to consider. Nothing rebalances, and the bound is expected rather than worst case, because an unlucky run of coin flips can leave the upper levels sparse.
+Search, insert and remove are all expected O(log n). The reason is the coin flip in random_level.hpp: with p = 0.5, about half the nodes reach level 1, a quarter reach level 2, and so on, so each level up roughly halves the number of candidates a descent has to consider. Nothing rebalances, and the bound is an expected one, not a worst case, because an unlucky run of coin flips can leave the upper levels sparse.
 
 Two implementation details matter more than the asymptotic form here.
 
@@ -77,13 +77,13 @@ Freeing two epoch old garbage with 3 buckets means clearing bucket (g-2) mod 3 a
 
 I found this by working through the modulo arithmetic, not from a failing test. The window is only a few instructions wide, so it would not show up reliably under the stress tests in this repo. A test passing does not prove the arithmetic is right; it only proves nothing hit the window that time. Adding a fourth bucket, keeping the 2 epoch lag, leaves an empty slot of distance between whatever is being freed and whatever is in use. test_reclaimer_bucket_math_never_collides in test_memory_safety.cpp checks that spacing directly across a wide range of epoch values instead of waiting for timing to expose it.
 
-sizeof(LockFreeNode) did not change from this fix. The extra bucket is one more array slot inside EpochReclaimer, so the cost lands per list instance rather than per node.
+sizeof(LockFreeNode) did not change from this fix. The extra bucket is one more array slot inside EpochReclaimer, so the cost is per list instance, not per node.
 
 Why values never change after a node is published
 
 A node's key and value freeze once it is linked and visible. Re-inserting a key marks the old node deleted and links a new one instead of editing anything in place.
 
-The reason is search. It reads value with no lock and no protection beyond the epoch check in covering the call. Writing that field in place while another thread reads it is a plain data race, undefined behaviour rather than a theoretical worry. Immutable nodes remove the problem entirely. The cost is an extra allocation and an extra delete cycle every time a key gets updated.
+The reason is search. It reads value with no lock and no protection beyond the epoch check in covering the call. Writing that field in place while another thread reads it is a plain data race, undefined behaviour, not just a theoretical worry. Immutable nodes remove the problem entirely. The cost is an extra allocation and an extra delete cycle every time a key gets updated.
 
 The two benchmark baselines
 
@@ -99,4 +99,4 @@ Loads feeding a traversal decision use acquire. The compare_exchange calls that 
 
 relaxed appears in more than one place, so listing them is better than claiming a rule I do not actually follow. Writes to a node no other thread can reach yet use it, as does the approximate size counter, along with the destructor walks that only ever run single threaded, and the epoch counter read inside try_advance before the CAS re-checks it. The last one is the refresh of a linking node's own next pointer in insert. That is relaxed because the value being stored points at a node some other thread already published, so there is no new data needing a release to become visible.
 
-One pair of operations in the reclaimer has to be seq_cst rather than acquire/release: a thread's store recording the epoch it is entering, and the scan deciding whether everyone has caught up. Picture a thread recording its epoch at the same instant another thread is working out whether something can be freed. Under acquire and release alone, both are allowed to see a stale view of the other, one believing it already published its epoch and the other believing nobody sits on the old one. Making both sides seq_cst rules that interleaving out.
+One pair of operations in the reclaimer has to be seq_cst, not acquire/release: a thread's store recording the epoch it is entering, and the scan deciding whether everyone has caught up. Picture a thread recording its epoch at the same instant another thread is working out whether something can be freed. Under acquire and release alone, both are allowed to see a stale view of the other, one believing it already published its epoch and the other believing nobody sits on the old one. Making both sides seq_cst rules that interleaving out.

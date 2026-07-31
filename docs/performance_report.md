@@ -1,12 +1,12 @@
 Performance report
 
-All the numbers here come from a single run of bench/benchmark_main.cpp on my machine. The program writes its output to results/benchmark_results.csv, which is gitignored because it is generated, so the figures quoted below are the record of that run rather than something you can re-derive from a file in the repo. Re-running the benchmark will not reproduce them exactly, for reasons covered under noise below.
+All the numbers here come from a single run of bench/benchmark_main.cpp on my machine. The program writes its output to results/benchmark_results.csv, which is gitignored because it is generated, so the figures quoted below are the record of that run, and not something you can re-derive from a file sitting in the repo. Re-running the benchmark will not reproduce them exactly, for reasons covered under noise below.
 
 These were measured after the reclaimer was rewritten to use lock free retire lists, a change that made each node 8 bytes bigger, so they do not line up with earlier runs of this project.
 
 The machine is an Intel Core i3-7020U with 2 physical cores and 4 logical processors. That matters when reading the thread counts, because an 8 thread run has nowhere near 8 way real parallelism available.
 
-Setup: three structures compared. coarse_lock puts one mutex around everything, fine_grained gives each node its own mutex, and lock_free is the actual project. Each is prefilled with 20000 inserts of random keys drawn from a range of 50000, so roughly 16 to 17 thousand distinct keys actually land. Then 50000 operations per thread, at thread counts 1, 2, 4 and 8, across read mixes of 100%, 80%, 50% and 20%, with the remainder split evenly between insert and remove. Timing is per operation, so the percentiles below are measured rather than derived from a total.
+Setup: three structures compared. coarse_lock puts one mutex around everything, fine_grained gives each node its own mutex, and lock_free is the actual project. Each is prefilled with 20000 inserts of random keys drawn from a range of 50000, so roughly 16 to 17 thousand distinct keys actually land. Then 50000 operations per thread, at thread counts 1, 2, 4 and 8, across read mixes of 100%, 80%, 50% and 20%, with the remainder split evenly between insert and remove. Timing is per operation, so the percentiles below are measured, not worked backwards from a total.
 
 Noise is worth flagging up front, because it matters more on this machine than I expected. Each configuration ran once, not averaged. Running the full sweep twice and comparing showed the lock free 8 thread 50/50 figure moving 23 percent between sweeps, fine grained at 2 threads moving 36 percent, and lock free at 1 thread on pure reads moving 73 percent. The pure read runs finish somewhere between 17 and 164 milliseconds, short enough that scheduling noise lands inside the measurement, and the shortest runs moved the most. Treat the large gaps below as real and anything under roughly 30 percent as unproven.
 
@@ -46,7 +46,7 @@ lock_free | 4.4 | 1.7 | 10.8 | 150.2 | 66463.7
 
 coarse_lock's median of 2.0us sits well below its 28.9us average, which says most individual operations really are quick and the tail is dragging everything up. Its p99 hits 647.2us and its p999 reaches 5032.3us, over 2500 times its own median. lock_free has the best average and the best median. On this run fine_grained edges ahead at p999 (121.1us against 150.2us) while lock_free stays slightly better at p99 (10.8us against 12.0us), so the two are close at the tail rather than one sweeping it.
 
-The max column looks wrong for all three, tens of milliseconds, far past p999 even for the well behaved ones. Since every structure shows it rather than just one, the operating system descheduling a thread explains it better than anything in the algorithms, and the machine was visibly under outside load while these ran.
+The max column looks wrong for all three, tens of milliseconds, far past p999 even for the well behaved ones. Since all three show it and not just one, the operating system descheduling a thread explains it better than anything in the algorithms, and the machine was visibly under outside load while these ran.
 
 Memory per node
 
