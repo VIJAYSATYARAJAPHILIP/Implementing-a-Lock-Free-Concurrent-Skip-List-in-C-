@@ -4,8 +4,8 @@
 
 namespace skiplist {
 
-// Head and tail are sentinels. Using a type tag instead of a real key
-// means K does not need a "smallest" or "biggest" value.
+// Head and tail are sentinels, marked by a type tag. That way K never
+// needs a "smallest" or "biggest" value defined for it.
 enum class NodeType { HEAD, NORMAL, TAIL };
 
 // K and V must be default constructible, the sentinels still build one

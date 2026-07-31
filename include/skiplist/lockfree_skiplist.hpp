@@ -119,7 +119,7 @@ public:
     LockFreeSkipList& operator=(const LockFreeSkipList&) = delete;
 
     // true if the key is new, false if it already existed. An update is a
-    // remove of the old node plus a fresh insert, not an in place edit.
+    // remove of the old node plus a fresh insert. Nothing is edited in place.
     bool insert(K key, V value) {
         typename Reclaimer::Guard guard(epoch_);
         int top_level = level_gen_.generate_level();
@@ -257,7 +257,7 @@ public:
             if (node_to_remove->next[0].compare_exchange_weak(
                     current0, pack(unpack_ptr(current0), true),
                     std::memory_order_acq_rel, std::memory_order_acquire)) {
-                find(key, preds, succs); // unlinks node_to_remove now instead of later
+                find(key, preds, succs); // unlinks node_to_remove immediately
                 approx_size_.fetch_sub(1, std::memory_order_relaxed);
                 return true;
             }
@@ -265,7 +265,7 @@ public:
     }
 
     // Not linearizable, just a counter bumped after insert/remove succeed.
-    // Fine for tests and benchmarks, not exact while threads are running.
+    // Only exact once every thread has stopped. Fine for tests and benchmarks.
     std::size_t approx_size() const { return approx_size_.load(std::memory_order_relaxed); }
 
 private:

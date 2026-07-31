@@ -29,8 +29,8 @@ public:
         if (roll < read_percent_) {
             return {OpKind::Search, key};
         }
-        // Split the writes evenly, so an all write mix is still both
-        // inserts and removes instead of one or the other.
+        // Split the writes evenly, so an all write mix still produces both
+        // inserts and removes.
         int write_roll = roll - read_percent_;
         int write_span = 100 - read_percent_;
         bool is_insert = write_roll * 2 < write_span;

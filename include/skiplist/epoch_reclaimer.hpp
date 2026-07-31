@@ -12,13 +12,13 @@ namespace skiplist {
 //
 // One shared epoch counter. A thread records the current epoch when it
 // starts an operation and clears it when done. A retired node goes on the
-// waiting list for the current epoch instead of being freed. The epoch
+// waiting list for the current epoch, and nothing is freed yet. The epoch
 // only moves forward when no checked in thread is still on an older one,
 // so after two advances nothing can still hold a pointer to what was
 // retired back then, and it is safe to free.
 //
 // The trade off against hazard pointers: this holds back every node
-// retired since a slow thread checked in, not just the ones that thread
+// retired since a slow thread checked in, including ones it never
 // touches. Fine here because every operation is short.
 //
 // T must have a public "T* retire_link" member. The waiting lists are
@@ -28,7 +28,7 @@ namespace skiplist {
 template <typename T>
 class EpochReclaimer {
 public:
-    // 4 buckets, not 3. With 3 buckets, the slot being freed for an old
+    // Bucket count is 4. Three would break: the slot being freed for an old
     // epoch is the same slot a brand new retire() lands in right after the
     // epoch advances, since every epoch 3 apart shares a slot with 3
     // buckets. That let a freshly retired node get swept and freed by the

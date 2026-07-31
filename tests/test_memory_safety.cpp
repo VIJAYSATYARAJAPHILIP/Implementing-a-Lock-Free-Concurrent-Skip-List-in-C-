@@ -27,8 +27,9 @@ static std::atomic<int> tests_failed{0};
 
 #define TRACE(name) do { std::cout << "running " name << std::endl; std::cout.flush(); } while (0)
 
-// These target the reclaimer, not the skip list logic. Two things it can
-// get wrong: freeing too early, and mixing up separate instances.
+// These target the reclaimer itself, leaving list logic to the other test
+// files. It can get two things wrong: freeing too early, and mixing up
+// separate instances.
 //
 // No leak checker in this build, ASan and valgrind are not available on
 // this machine, so a pure leak would slip through these tests. What they
@@ -61,7 +62,7 @@ void test_repeated_single_key_churn() {
     for (auto& th : threads) th.join();
 
     // Key may or may not be present at the end depending on scheduling,
-    // both are fine. Not crashing is the point.
+    // both are fine. This just checks it survives the churn.
     CHECK(true);
 }
 
@@ -116,7 +117,7 @@ void test_wide_key_churn_with_concurrent_readers() {
 // Many separate lists made and destroyed in a row, each used by several
 // threads. This is the case that broke before: a reclaimer is destroyed
 // and the next one lands on the same address, on the same thread. Keying
-// the thread local cache by id instead of address is what fixed it.
+// the thread local cache by id, not by address, is what fixed it.
 void test_many_short_lived_instances() {
     const int num_instances = 30;
     const int num_threads = 4;

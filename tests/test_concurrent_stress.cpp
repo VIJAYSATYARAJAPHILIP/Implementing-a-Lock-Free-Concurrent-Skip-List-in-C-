@@ -26,8 +26,8 @@ static int tests_failed = 0;
 #define TRACE(name) do { std::cout << "running " name << std::endl; std::cout.flush(); } while (0)
 
 // Heavier than test_lockfree_basic.cpp: more threads, more operations,
-// and checks that the data is actually right afterward, not only that
-// nothing crashed. Races here need real contention to show up.
+// and checks the data is actually right afterward, beyond just surviving.
+// Races here need real contention to show up.
 
 // This shape of test, many threads on a small key range with plenty of
 // multi level nodes, is what caught the worst bug in this whole project:
@@ -57,11 +57,11 @@ void test_high_contention_small_key_range_regression() {
         });
     }
     for (auto& th : threads) th.join();
-    CHECK(true); // getting here without a crash is the point
+    CHECK(true); // no crash across all that contention
 }
 
 // Each thread inserts its own disjoint range while readers search at
-// random. Checked afterward for exact values, not just no crash.
+// random. Every inserted value is verified once the threads finish.
 void test_large_scale_disjoint_correctness() {
     LockFreeSkipList<int, long long> list;
     const int num_threads = 8;
@@ -103,7 +103,7 @@ void test_large_scale_disjoint_correctness() {
 
 // Threads racing to update one key, each writing a value only it writes.
 // Which one lands last is undefined and that is fine, but the final value
-// has to be one somebody actually wrote, not garbage or a torn mix.
+// has to be one some thread actually wrote.
 void test_concurrent_update_race_no_corruption() {
     LockFreeSkipList<int, int> list;
     const int num_threads = 16;

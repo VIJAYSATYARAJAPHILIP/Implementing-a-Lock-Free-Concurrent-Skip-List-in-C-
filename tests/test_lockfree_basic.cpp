@@ -248,7 +248,7 @@ void test_concurrent_mixed_hammer_no_crash() {
     }
     for (auto& th : threads) th.join();
     // Threads raced on the same small key range on purpose, so the final
-    // contents are not predictable. No crash or hang is the point.
+    // contents are unpredictable. This only checks for a crash or hang.
     CHECK(true);
 }
 
