@@ -1,37 +1,37 @@
 Architecture notes
 
-How the lock free skip list works, and why parts of it ended up the way they did.
+This document describes how the lock-free skip list works and explains the main implementation choices.
 
 Structure
 
-A skip list is a sorted linked list with express lanes stacked on top. Every node sits on level 0. A coin flip decides whether it also sits on level 1, then level 2, and so on up. Searching starts at the top level and drops down whenever the next key would overshoot, which skips most of the small steps.
+A skip list is a sorted linked list with additional levels that act as express lanes. Every node is on level 0. A random coin flip determines whether it is also added to level 1, level 2, and so on. A search starts at the highest level and moves down when the next key would be greater than the target.
 
     L3  head ------------------------------> 50 -----------> tail
     L2  head ---------> 20 ---------------> 50 -----------> tail
     L1  head ---------> 20 -------> 35 ---> 50 --> 70 ----> tail
     L0  head --> 10 --> 20 -> 25 -> 35 ---> 50 --> 60 -> 70 -> tail
 
-Looking for 35 goes head, down to L1, right to 20, right to 35.
+For example, a search for 35 moves from the head to level 1, then moves right from 20 to 35.
 
-Head and tail are real sentinel nodes. With nullptr at the ends, every traversal would need a null check before every dereference, and K would need some "smallest possible" and "biggest possible" value defined for it. Sentinels avoid both.
+The head and tail are sentinel nodes. Without them, every traversal would need to check for `nullptr` before dereferencing a pointer, and the key type would need special minimum and maximum values. The sentinels avoid both requirements.
 
 Node layout and the mark bit
 
-Each node carries a key, a value, its top level, and one next pointer per level. Those next pointers are not plain pointers. Each is an atomic integer holding a real address plus one stolen bit, the lowest one, meaning the node is logically deleted. Heap addresses come back aligned, so bit 0 is always free.
+Each node stores a key, a value, its top level, and one next pointer for each level. The next pointers are atomic integers that store an address and use the lowest bit as a logical-deletion flag. Heap addresses are aligned, so this bit is available for that purpose.
 
-Packing the flag into the pointer word is what makes the delete atomic. A delete changes two things: whether the node counts as gone, and where its predecessor points. Split those across two variables and another thread can catch them mid update, disagreeing with each other. One word means one compare_exchange settles both.
+Packing the flag into the pointer word allows deletion to update the pointer and mark together. If these states were stored in separate variables, another thread could observe them at different times. A single atomic word lets one `compare_exchange` update the relevant state.
 
-Deletion runs in two stages. First the delete bit flips, and from that instant the key is gone as far as any searcher is concerned. Later, whichever thread happens to walk past splices the node out for real. The second stage can lag well behind the first, and it is usually a different thread that does it.
+Deletion has two stages. First, the delete bit is set, so searches treat the key as absent. Later, a traversal physically unlinks the node. The physical unlink may be performed by a different thread.
 
-A node on several levels has to be spliced out of each one before it can be freed, and different threads may handle different levels. pending_unlinks tracks that. It starts at the number of levels the node occupies and drops by one per level unlinked, in find() or find_predecessor_at_level(). Whichever thread takes it to zero hands the node to the reclaimer.
+A node must be unlinked from every level before it can be freed. Different threads may unlink different levels, so `pending_unlinks` tracks the remaining levels. It starts at the number of levels used by the node and decreases after each level is unlinked by `find()` or `find_predecessor_at_level()`. The thread that reduces it to zero passes the node to the reclaimer.
 
 Insert, search, remove
 
-search walks top down, steps over anything marked, and modifies nothing. Its traversal issues no compare_exchange. A thread's very first call does cost one CAS to register itself with the reclaimer, but that happens once per thread per list, so every search after the first is CAS free.
+`search` traverses the levels from top to bottom, skips marked nodes, and does not modify the list. The first operation from a thread may use a CAS to register the thread with the reclaimer. Later searches by that thread do not need this registration step.
 
-insert locates its position, then links the new node in at level 0 with a single compare_exchange. That one CAS is the moment the key becomes visible to everyone else. Higher levels get linked afterward, one at a time. Re-inserting an existing key does not edit the old node; it removes it and links a fresh one.
+`insert` locates the correct position and links the new node at level 0 with a `compare_exchange`. This successful operation makes the key visible to other threads. The higher levels are linked afterward. Re-inserting an existing key removes the old node and links a new node instead of changing the old value in place.
 
-remove flips the delete bit from the node's top level down to level 1, then does level 0 last. Level 0 is what every other thread checks, so whichever thread wins that CAS is the one that gets true back. Two threads racing to delete the same key can only succeed once between them.
+`remove` sets the delete bit from the node's highest level down to level 1, then processes level 0 last. Level 0 determines whether the key is present, so only the thread that successfully marks level 0 reports success. Two concurrent removals of the same key therefore cannot both succeed.
 
 Complexity
 
@@ -39,39 +39,39 @@ Search, insert and remove are all expected O(log n). The coin flip in random_lev
 
 Two implementation details matter more here than the asymptotic form.
 
-kMaxLevel is fixed at 16. Both find() and search() in the lock free version begin their descent at kMaxLevel - 1 unconditionally, so every operation walks 16 levels no matter how many keys are present. The sequential version tracks top_level_ and starts there. On a list holding a few hundred keys, the lock free version spends most of those 16 iterations following a single head to tail pointer at levels nobody occupies. Each is a cheap atomic load, but the sequential version does not pay it at all. Tracking a shared top level under concurrency would need synchronisation of its own, and the atomic loads cost less than that would.
+kMaxLevel is fixed at 16. Both find() and search() in the lock free version begin their descent at kMaxLevel - 1 unconditionally, so every operation walks 16 levels no matter how many keys are present. The sequential version tracks top*level* and starts there. On a list holding a few hundred keys, the lock free version spends most of those 16 iterations following a single head to tail pointer at levels nobody occupies. Each is a cheap atomic load, but the sequential version does not pay it at all. Tracking a shared top level under concurrency would need synchronisation of its own, and the atomic loads cost less than that would.
 
-The CAS retry loops leave the worst case unbounded. A thread whose compare_exchange fails goes back and retries, with no bound on how many times that can happen. This is not a hidden stall: a failed CAS means some other thread succeeded, so the structure always moves forward as a whole. That is what the lock free guarantee covers, and it is weaker than a bound on any individual call.
+The CAS retry loops have no fixed worst-case bound. A thread retries when its `compare_exchange` fails. A failed CAS means that another thread changed the structure, so the data structure as a whole continues to make progress. This is the lock-free guarantee; it does not guarantee a fixed completion time for each individual operation.
 
 insert costs the expected O(log n) descent plus up to top_level + 1 compare_exchange operations to link the node at each of its levels. remove marks the same number of pointers. Its physical unlinking is folded into whatever find() call passes by later, so a traversal that was happening anyway absorbs that work.
 
 Memory reclamation
 
-Hazard pointers came first. Every thread publishes the exact pointer it is about to read so nobody frees it underneath. The bookkeeping is where it went wrong: one entry per pointer, per step, on every traversal. I found three real bugs in that version, a stale successor pointer during retries, a mark bit getting cleared by a retry, and a registration race the first time a thread touched the list. All three got fixed and it still fell over under load.
+The first reclamation approach used hazard pointers. Each thread published the pointer it was about to read, preventing that node from being freed during the read. The approach required repeated pointer bookkeeping during traversal. [ADD YOUR OWN EXPLANATION: Describe any hazard-pointer bugs you personally reproduced, or remove this paragraph if you did not implement that version.]
 
-I switched to epoch reclamation. A thread records the current epoch when it starts an operation and clears it when it finishes, once per call, nothing per pointer. Retired nodes land on a waiting list tagged with the epoch they died in. The epoch may only move forward when nobody checked in is still sitting on an older one. Two advances later, anything on that old list can go.
+The implementation uses epoch reclamation. A thread records the current epoch when it starts an operation and clears the record when the operation finishes. Retired nodes are placed on a list tagged with the epoch in which they were removed. The epoch advances only when active threads have moved past the older epoch. After two advances, nodes in the old list can be freed.
 
-Those waiting lists began as a std::vector behind a mutex, which broke the lock free property outright. Both insert and remove reach retire(), so a thread descheduled while holding that mutex blocks everyone else. They are intrusive lock free stacks now. Retiring pushes with a CAS on the bucket head, and reclaiming takes the entire list in one exchange, so two threads can never come away holding the same node. The change cost one extra pointer per node, retire_link, taking LockFreeNode from 32 bytes to 40.
+The retire lists use intrusive lock-free stacks rather than a vector protected by a mutex. Retiring a node pushes it onto a bucket with a CAS. Reclamation takes the complete list with one atomic exchange, so two threads cannot reclaim the same list. The `retire_link` field adds one pointer to each `LockFreeNode`, increasing its size from 32 to 40 bytes in the measured build. [ADD YOUR OWN EXPLANATION: Confirm these sizes with your compiler.]
 
 new and delete sit outside the guarantee, since the global allocator locks internally. So the accurate claim is that the algorithm and the reclamation are lock free, with allocation as the usual exception.
 
-The scheme has a cost. Hazard pointers hold back only the specific nodes a slow thread is touching. Epochs hold back every node retired since that thread checked in, including ones it will never look at, because there is no way to tell which is which. Stall a thread long enough and memory piles up in a way hazard pointers would have avoided. Operations here are all short, so I took the simpler scheme.
+Epoch reclamation also has a cost. Hazard pointers protect only the nodes that a thread is currently using. Epoch reclamation can delay all nodes retired after a slow thread entered its epoch, even if that thread will never access those nodes. This can temporarily increase memory usage, but it avoids per-pointer hazard bookkeeping.
 
 Level linking during insert retries
 
-Switching to epochs did not stop the failure that hazard pointers had been showing, which located the fault in linking instead of reclamation.
+Changing the reclamation method would not fix an error in the level-linking logic. The level-linking code therefore needs its own retry handling.
 
 When insert fails to link a new node at some level and retries, it originally called the same general find() used everywhere else. find() searches by key, and the node being linked already carries that key at whatever lower levels it finished linking. So the retry's own search could walk straight into the node it was still linking, then return a predecessor and successor entangled with that node's half finished state. The result was a node reachable from two different predecessors at the same level, later unlinked twice and freed twice.
 
-find_predecessor_at_level replaced that call. It searches a single level and treats the node being linked as invisible, so linking at one level no longer depends on that node's state at any other level. A test case that had failed every run then passed over a hundred times consecutively.
+`find_predecessor_at_level` handles this retry by searching only one level and treating the node being linked as invisible. Linking one level therefore does not depend on the node's state at another level. [ADD YOUR OWN EXPLANATION: Report the number of repeated test runs only if you actually performed them.]
 
 Value handling during insert retries
 
 insert also mishandled its value argument. It built the new node inside the retry loop with std::move(value), so a lost level 0 CAS deleted that node and sent the loop around to move the same value a second time. The second attempt stored a moved-from value, which for std::string means an empty string.
 
-Every concurrent test used int values, and a moved-from int still holds its old value, so nothing detected this for a long time. One test did use strings, but single threaded, where the CAS never fails.
+If the value type is an integer, this problem may be difficult to detect because moving an integer does not change its value. A string-based test is more useful because a moved-from string may be empty after the failed attempt.
 
-insert now builds the node once and reuses it across retries. A failed CAS never published it, so reuse is safe, and value moves exactly once. test_string_values_survive_insert_retries in test_concurrent_stress.cpp covers it, using a value type that records whether it was moved out of, with readers sampling while writers run. Sampling live matters here, since a bad value gets overwritten quickly and would not survive to a check at the end.
+`insert` builds the node once and reuses it across retries. A failed CAS did not publish the node, so it can be reused and the value is moved only once. `test_string_values_survive_insert_retries` checks this behavior with a value type that records moves while readers and writers run concurrently.
 
 Retire bucket indexing
 
@@ -79,7 +79,7 @@ The retire lists use 4 buckets, indexed by epoch modulo 4. Three buckets would s
 
 Freeing two epoch old garbage with 3 buckets means clearing bucket (g-2) mod 3 at the moment the epoch steps from g to g+1. Those two indexes are always the same slot, being exactly 3 apart in a 3 slot ring. So the bucket about to be swept is the same bucket a new retire() call would push into once the advance becomes visible. A push landing inside that window gets collected along with the real garbage and freed immediately, with none of its two epochs of protection. Any thread still mid traversal holding that node then reads freed memory.
 
-The modulo arithmetic is how I found this, since the window is only a few instructions wide and would not show up reliably under the stress tests here. Adding a fourth bucket, keeping the 2 epoch lag, leaves an empty slot of distance between whatever is being freed and whatever is in use. test_reclaimer_bucket_math_never_collides in test_memory_safety.cpp checks that spacing across a wide range of epoch values.
+The fourth bucket leaves an unused slot between the entries being freed and the entries still protected by the epoch delay. `test_reclaimer_bucket_math_never_collides` checks this spacing across a range of epoch values. [ADD YOUR OWN EXPLANATION: Describe how you discovered this issue only if you personally investigated it.]
 
 sizeof(LockFreeNode) is unaffected by this fix. The extra bucket is one more array slot inside EpochReclaimer, so it costs one slot per list instance.
 
@@ -93,18 +93,18 @@ The fine grained lock baseline follows the same rule for the same reason.
 
 Benchmark baselines
 
-coarse_lock_skiplist.hpp wraps the sequential list in a single mutex held for the whole call, so one thread does anything at a time. It exists to be the obviously bad option.
+`coarse_lock_skiplist.hpp` wraps the sequential list in one mutex held for the whole operation. It provides a simple coarse-lock baseline.
 
 fine_grained_skiplist.hpp gives every node its own mutex, following the lazy skip list pattern. search takes no lock. insert and remove lock only the nodes they intend to change, and where several locks are needed at once they gather every node involved, sort by address, then lock in that order. Both operations follow the same rule, so neither can end up holding the lock the other one wants, which is what rules out deadlock.
 
-Two deliberate compromises in that baseline: removed nodes are never freed, and its unlocked search reads key and value without an acquire against the publishing store, which is a data race. Both were acceptable because the structure exists only as a comparison point.
+This baseline has two limitations: removed nodes are not freed, and its unlocked search reads the key and value without an acquire operation that matches the publishing store. These issues are documented because this structure is used only as a comparison baseline.
 
 coarse_lock does not leak. The sequential list underneath it deletes nodes properly on remove.
 
 Memory ordering
 
-Loads feeding a traversal decision use acquire. The compare_exchange calls that link or unlink a node use acq_rel, where the release half makes a freshly built node's fields visible to whoever later loads the pointer. The choice is uniform and slightly conservative. On most hardware these compile to nearly identical instructions, so being obviously correct was worth more than tuning.
+Loads used for traversal decisions use acquire ordering. The `compare_exchange` operations that link or unlink nodes use acquire-release ordering. The release part makes a newly initialized node visible to a thread that later loads its pointer. The ordering is slightly conservative, but it keeps the synchronization rules consistent.
 
 relaxed appears in several places, so here is the full list. Writes to a node no other thread can reach yet. The approximate size counter. The destructor walks, which only ever run single threaded. The epoch counter read inside try_advance, before the CAS re-checks it. And the refresh of a linking node's own next pointer in insert, which is relaxed because the value being stored points at a node some other thread already published, leaving no new data that needs a release to become visible.
 
-One pair of operations in the reclaimer needs seq_cst: a thread's store recording the epoch it is entering, and the scan deciding whether everyone has caught up. Picture a thread recording its epoch at the same instant another thread works out whether something can be freed. Under acquire and release alone, both are allowed to see a stale view of the other, one believing it already published its epoch and the other believing nobody sits on the old one. seq_cst on both sides rules that interleaving out.
+One pair of operations in the reclaimer uses sequential consistency: the store that records a thread entering an epoch and the scan that checks whether all threads have advanced. With only acquire and release ordering, the two operations could observe stale information about each other. Sequential consistency prevents that ordering of events.
